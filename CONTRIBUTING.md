@@ -25,3 +25,20 @@ Luca is a hardware-and-simulation learning project. Changes should preserve repr
 ## Pull requests
 
 Use the pull-request template. Record verification, limitations, and any hardware interaction.
+
+## Offline checks and maintenance
+
+From the repository root with Python 3.13, NumPy, pyserial and pytest installed,
+run the same checks as [CI](.github/workflows/offline.yml) without a robot.
+
+```powershell
+python -m pytest -q hardware/test_supported_gait_sender.py hardware/test_keyboard_crawl.py hardware/imu/test_pi_tilt.py
+```
+
+For incoming reports, record the affected revision, component and reproduction
+steps. Flag physical safety concerns first and reproduce with mock data where
+possible. Link each fix to its report and include a regression check. During
+review, identify which results came from simulation, compilation or hardware.
+Before tagging a release, update the [change log](CHANGELOG.md), review CI,
+compile affected firmware and list unresolved limitations and compatibility
+changes. Keep experimental snapshots clearly marked.

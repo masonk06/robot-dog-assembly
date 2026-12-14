@@ -8,8 +8,11 @@ learning, an ESP32-S3 servo/IMU receiver, and a Raspberry Pi ROS 2 bridge.
 
 - [Project showcase](docs/SHOWCASE.md)
 - [Current project status](docs/STATUS.md)
+- [Camera and depth sensor plan](docs/PERCEPTION.md)
+- [Development history and verification](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Automated checks](https://github.com/masonk06/robot-dog-assembly/actions/workflows/offline.yml)
 - [Current CAD and print parts](cad/README.md)
 - [Hardware safety and calibration](hardware/GETTING_DOG_RUNNING.md)
+- [Windows keyboard control over SSH](hardware/GETTING_DOG_RUNNING.md#keyboard-control-from-windows)
 - [Training-free P2S IK diagnostic](hardware/P2S_IK_DIAGNOSTIC.md)
 - [ROS 2 IMU bridge](ros2/luca_imu_bridge/README.md)
 - [Current MuJoCo model](simulation/mujoco/p2s/README.md)

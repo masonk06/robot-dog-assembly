@@ -10,6 +10,15 @@
 - The Raspberry Pi ROS 2 Jazzy bridge publishes raw IMU telemetry on
   `/imu/data_raw` without servo commands.
 
+## December 2026 development snapshot
+
+The [Windows keyboard and Pi worker](../hardware/GETTING_DOG_RUNNING.md#keyboard-control-from-windows)
+now support preview and guarded, supported trials. The [Pi tilt tool](../hardware/imu/README.md)
+estimates a sensor-to-body transform separately from the raw ROS bridge.
+The [ground benchmark](../simulation/p2s_crawl/README.md#free-standing-mujoco-distance-benchmark)
+compares simulated crawl profiles. See the [change log](../CHANGELOG.md)
+for verification and remaining limitations.
+
 ## Current development boundary
 
 The onboard battery, Pi, power distribution and final enclosure are not all
@@ -27,6 +36,8 @@ supported only.
    friction and actuator parameters.
 5. Validate the final CAD mass distribution once the onboard hardware is
    installed.
+6. Bench-test the [camera and depth sensor plan](PERCEPTION.md), starting
+   with timestamped RGB capture and measured near-field coverage.
 
 ## Evidence
 

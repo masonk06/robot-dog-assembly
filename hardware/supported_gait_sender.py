@@ -103,11 +103,48 @@ def exchange(port, command, expected, timeout=3.0, telemetry=None):
     raise TimeoutError(f'No acknowledgement for {command}')
 
 
+def wait_for_receiver(port, telemetry=None):
+    """Wait through a USB-triggered ESP32 reboot before configuring limits."""
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        raw = port.readline().decode('ascii', errors='replace').strip()
+        if not raw:
+            continue
+        if telemetry:
+            telemetry.record(raw)
+        print(raw, flush=True)
+        if raw == 'READY,DISARMED':
+            return
+        if raw.startswith(('ERR,', 'STOPPED,')):
+            raise RuntimeError(raw)
+    # A connection which does not reset the controller will not repeat its
+    # startup banner. READ is disarmed-only and confirms command/response I/O.
+    exchange(port, 'READ', 'READ_DONE', timeout=5.0, telemetry=telemetry)
+
+
 def neutral_steps(starts, targets, increment=4):
     """Interpolate from measured positions with bounded per-update changes."""
     count = max(1, math.ceil(max(abs(targets[s] - starts[s]) for s in starts) / increment))
     for i in range(1, count + 1):
         yield {sid: round(starts[sid] + (targets[sid] - starts[sid]) * i / count) for sid in starts}
+
+
+def stream_frames(port, rows, bounds, time_scale, telemetry=None):
+    """Send prevalidated frames at their CSV timestamps without per-frame ACK waits."""
+    model_origin = float(rows[0]['time_seconds'])
+    host_origin = time.monotonic()
+    for row in rows:
+        deadline = host_origin + (float(row['time_seconds']) - model_origin) * time_scale
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+        if time.monotonic() - deadline > 0.05:
+            raise RuntimeError('Host fell more than 50 ms behind the frame schedule')
+        values = [int(row[str(sid)]) for sid in sorted(bounds)]
+        if telemetry:
+            telemetry.record('FRAME_SENT,' + row['time_seconds'] + ',' + ','.join(map(str, values)))
+        port.write(('FRAMEFAST,' + ','.join(map(str, values)) + '\n').encode('ascii'))
+        port.flush()
 
 
 def main():
@@ -117,6 +154,8 @@ def main():
     p.add_argument('--port', default='COM7')
     p.add_argument('--execute', action='store_true', help='Physically enable and move all 12 motors')
     p.add_argument('--neutral', action='store_true', help='Slowly move to saved approximate zero positions')
+    p.add_argument('--approach-start', action='store_true', help='Slowly interpolate from feedback to the plan start pose')
+    p.add_argument('--stream-frames', action='store_true', help="Use the receiver's no-ACK frame path for high-rate replays")
     p.add_argument('--log-imu', action='store_true', help='Enable and log experimental IMU streaming during replay')
     p.add_argument('--time-scale', type=float, default=1.0, help='Replay duration multiplier, at least 1 (2 means half speed)')
     p.add_argument('--duration', type=float, help='Maximum physical replay duration in seconds; uses the matching initial portion of the plan')
@@ -151,6 +190,7 @@ def main():
     telemetry = None
     try:
         bus.open()
+        wait_for_receiver(bus, telemetry=telemetry)
         if args.log_imu:
             log_path = ROOT / 'runs/sim2real-hardware' / ('telemetry-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.jsonl')
             telemetry = TelemetryLog(log_path)
@@ -182,18 +222,35 @@ def main():
                     time.sleep(.05)
             print('Neutral targets sent; torque will be released. Confirm final positions separately.')
             return
-        if any(abs(starts[sid] - int(rows[0][str(sid)])) > 12 for sid in bounds):
-            raise RuntimeError('Starting pose differs from the simulation start; stopped')
-        # A frame updates all 12 targets together. Keep simulation timing;
-        # slow down rather than skipping frames if the host lags.
-        with fine_timer():
-            for row in rows:
+        start_targets = {sid: int(rows[0][str(sid)]) for sid in bounds}
+        if any(abs(starts[sid] - start_targets[sid]) > 12 for sid in bounds):
+            if not args.approach_start:
+                raise RuntimeError('Starting pose differs from the simulation start; stopped')
+            print('Approaching the plan start pose in 4-tick bounded frames.', flush=True)
+            for step in neutral_steps(starts, start_targets):
                 began = time.monotonic()
-                values = [int(row[str(sid)]) for sid in sorted(bounds)]
-                if telemetry: telemetry.record('FRAME_SENT,' + row['time_seconds'] + ',' + ','.join(map(str, values)))
+                values = [step[sid] for sid in sorted(bounds)]
                 exchange(bus, 'FRAME,' + ','.join(map(str, values)), 'OK,FRAME', timeout=.4, telemetry=telemetry)
-                remaining = .02 * args.time_scale - (time.monotonic() - began)
-                if remaining > 0: time.sleep(remaining)
+                while time.monotonic() - began < .25:
+                    exchange(bus, 'KEEP', 'OK,KEEP', timeout=.4, telemetry=telemetry)
+                    time.sleep(.05)
+        # A frame updates all 12 targets together. The streaming path removes
+        # acknowledgement traffic when a plan needs a 100 Hz target cadence.
+        with fine_timer():
+            if args.stream_frames:
+                stream_frames(bus, rows, bounds, args.time_scale, telemetry=telemetry)
+            else:
+                for index, row in enumerate(rows):
+                    began = time.monotonic()
+                    values = [int(row[str(sid)]) for sid in sorted(bounds)]
+                    if telemetry: telemetry.record('FRAME_SENT,' + row['time_seconds'] + ',' + ','.join(map(str, values)))
+                    exchange(bus, 'FRAME,' + ','.join(map(str, values)), 'OK,FRAME', timeout=.4, telemetry=telemetry)
+                    if index + 1 == len(rows):
+                        continue
+                    next_time = float(rows[index + 1]['time_seconds'])
+                    frame_seconds = (next_time - float(row['time_seconds'])) * args.time_scale
+                    remaining = frame_seconds - (time.monotonic() - began)
+                    if remaining > 0: time.sleep(remaining)
     finally:
         if bus.is_open:
             try:

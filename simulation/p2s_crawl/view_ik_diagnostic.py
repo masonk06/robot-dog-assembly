@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import mujoco
+import mujoco.viewer
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,7 +51,6 @@ def main() -> None:
     model = mujoco.MjModel.from_xml_path(str(args.model.resolve()))
     data = mujoco.MjData(model)
     duration = rows[-1]["time_seconds"]
-    import mujoco.viewer
     with mujoco.viewer.launch_passive(model, data) as viewer:
         started = time.perf_counter()
         while viewer.is_running():

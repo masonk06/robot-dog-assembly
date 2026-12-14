@@ -1,4 +1,40 @@
-# MPU6050/MPU6500 readout on NodeMCU-32S
+# Luca IMU calibration on the current ESP32-S3
+
+Use [the hardware guide](../GETTING_DOG_RUNNING.md) for the current setup.
+The active receiver uses GPIO8 for SDA and GPIO9 for SCL. Keep that firmware
+and wiring. The NodeMCU notes below describe a previous board.
+
+Close keyboard control and the ROS bridge. Keep the Pi and ESP32 powered
+with servo power off, support the body with feet clear, and keep the cutoff
+accessible. The IMU must be fixed rigidly to the chassis. Double-click
+`Luca IMU.cmd` from the Windows project root or run
+
+```powershell
+.\.venv\Scripts\python.exe hardware/imu/pi_tilt.py --pi masonkmarsden@luca.local
+```
+
+This sends a temporary Python reader over SSH. The Pi needs `fuser` and
+pyserial. The reader checks for a free `/dev/ttyACM0` and only sends the
+disarmed `IMU` telemetry query at up to 20 Hz. It does not flash firmware,
+open a servo session or change ROS topics. Press Ctrl+C to finish.
+
+Hold the body still for each prompt, using a level support and gentle
+15–25 degree tilts. The first three poses establish up, rear and right.
+Nose up and right side down independently check the signs, then returning
+to level checks repeatability. Positive pitch means nose up. Positive roll
+means left side down. The turn rate is about body Z. Absolute heading,
+distance and XYZ location are unavailable. Acceleration during movement
+can distort tilt, and these checks do not calibrate accelerometer scale.
+
+Each session saves raw `imu.csv` under `runs/imu/<timestamp>/` on Windows.
+Passing all checks also saves `reference.json`. To reuse a reference with
+an unchanged mounting, append `--reference runs/imu/<timestamp>/reference.json`
+using the real folder name. This repeats the level check and gyro bias
+capture. The live filter uses device timestamps, resets across sample gaps
+and flags stale input after half a second. The display is diagnostic only.
+The active firmware does not provide IMU data while armed.
+
+## Historical MPU6050/MPU6500 readout on NodeMCU-32S
 
 On 2026-10-27 the user clarified that the IMU controller is a NodeMCU ESP32S
 (classic ESP32), not the ESP32-S3 discussed earlier. The previously reported

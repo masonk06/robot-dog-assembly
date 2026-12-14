@@ -23,7 +23,8 @@ constexpr uint32_t WATCHDOG_MS = 500;
 constexpr int MAX_GOAL_DELTA = 20;
 constexpr int MAX_TRACKING_ERROR = 100;
 constexpr uint32_t TRACKING_GRACE_MS = 1000;
-uint32_t lastMonitor = 0, badSince[12] = {0};
+constexpr uint32_t ARMED_MONITOR_INTERVAL_MS = 50;
+uint32_t lastMonitor = 0, lastLiveReport = 0, badSince[12] = {0};
 uint8_t monitorId = 1;
 char line[128]; size_t used = 0; bool overflow = false;
 uint8_t imuAddress = 0, imuIdentity = 0;
@@ -153,11 +154,12 @@ void arm() {
     if (!writeRegs(id, 40, &on, 1)) { Serial.printf("ERR,ENABLE,%u\n", id); stopAll(); return; }
   }
   memset(badSince, 0, sizeof(badSince));
-  armed = true; lastCommand = millis(); lastMonitor = millis(); Serial.println("ARMED");
+  armed = true; lastCommand = millis(); lastMonitor = millis(); lastLiveReport = millis(); Serial.println("ARMED");
 }
 void monitor() {
-  // One servo every 10 ms: approximately 8 Hz per servo under ideal load.
-  if (!armed || uint32_t(millis() - lastMonitor) < 10) return;
+  // Keep armed feedback off the 100 Hz target-frame critical path. One servo
+  // is checked every 50 ms, or about 1.7 Hz per servo across the 12-servo bus.
+  if (!armed || uint32_t(millis() - lastMonitor) < ARMED_MONITOR_INTERVAL_MS) return;
   lastMonitor = millis(); uint8_t id = monitorId;
   monitorId = id == 12 ? 1 : id + 1;
   // Read the contiguous live block through present-current at address 69.
@@ -171,8 +173,11 @@ void monitor() {
   int error = ticks - int(lastGoal[id-1]);
   uint16_t loadRaw = uint16_t(data[4]) | (uint16_t(data[5]) << 8);
   uint16_t currentRaw = uint16_t(data[13]) | (uint16_t(data[14]) << 8);
-  Serial.printf("LIVE,%u,%d,%u,%u,%u,%d,%d,%lu\n", id, ticks, lastGoal[id-1], data[6], data[7],
-                signedLoad(loadRaw), signedCurrent(currentRaw), (unsigned long)micros());
+  if (uint32_t(millis() - lastLiveReport) >= 50) {
+    lastLiveReport = millis();
+    Serial.printf("LIVE,%u,%d,%u,%u,%u,%d,%d,%lu\n", id, ticks, lastGoal[id-1], data[6], data[7],
+                  signedLoad(loadRaw), signedCurrent(currentRaw), (unsigned long)micros());
+  }
   if (abs(error) > MAX_TRACKING_ERROR) {
     if (!badSince[id-1]) badSince[id-1] = millis();
     else if (uint32_t(millis() - badSince[id-1]) > TRACKING_GRACE_MS) {
@@ -219,7 +224,8 @@ void handle(char *cmd) {
   if (!strcmp(kind, "STOP")) { stopAll(); return; }
   if (!strcmp(kind, "ARM")) { arm(); return; }
   if (!strcmp(kind, "KEEP")) { if (armed) lastCommand = millis(); Serial.println(armed ? "OK,KEEP" : "ERR,NOT_ARMED"); return; }
-  if (!strcmp(kind, "FRAME")) {
+  bool fastFrame = !strcmp(kind, "FRAMEFAST");
+  if (fastFrame || !strcmp(kind, "FRAME")) {
     uint16_t goals[12];
     for (int i = 0; i < 12; ++i) {
       long value; char *token = strtok_r(nullptr, ",", &context);
@@ -235,7 +241,9 @@ void handle(char *cmd) {
     }
     drain(); packet(254, 0x83, params, sizeof(params));
     for (int i = 0; i < 12; ++i) lastGoal[i] = goals[i];
-    lastCommand = millis(); Serial.println("OK,FRAME"); return;
+    lastCommand = millis();
+    if (!fastFrame) Serial.println("OK,FRAME");
+    return;
   }
   long id, a, b; char *s1 = strtok_r(nullptr, ",", &context); char *s2 = strtok_r(nullptr, ",", &context);
   if (!parseInt(s1, id) || id < 1 || id > 12 || !parseInt(s2, a)) { Serial.println("ERR,ARGUMENTS"); return; }
